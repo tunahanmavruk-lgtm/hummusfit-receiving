@@ -4,7 +4,7 @@ const {chromium,webkit}=require('playwright');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../public');
 async function run(engine,name){
-  const browser=await engine.launch({headless:true});
+  const browser=await engine.launch({headless:true,...(name==='Chromium'&&process.env.HF_CHROMIUM_PATH?{executablePath:process.env.HF_CHROMIUM_PATH}:{})});
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
   const page=await context.newPage(),release=[],errors=[];let posts=0,stalled=0;
   page.on('pageerror',e=>errors.push(e.message));
@@ -19,7 +19,7 @@ async function run(engine,name){
     if(p==='/api/expected/Holbrook')return route.fulfill({json:{orderId:'gid://shopify/Order/100',orderName:'#100',deliveryDate:'2026-11-21',crateCount:1,items:[{sku:'TEST',title:'Fixture item',expectedQty:2,pickedQty:2,status:'picked'}]}});
     if(p==='/api/receiving-receipt/Holbrook')return route.fulfill({json:{ok:true,report:null}});
     if(p==='/api/eta/Holbrook')return route.fulfill({json:{started:false}});
-    const file=path.join(root,p);
+    const file=p==='/receiving-counts.js'?path.join(root,'..',p):path.join(root,p);
     if(p.endsWith('.js')&&fs.existsSync(file))return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(file)});
     if(p.endsWith('.css')&&fs.existsSync(file))return route.fulfill({contentType:'text/css',body:fs.readFileSync(file)});
     return route.fulfill({status:404,body:''});
@@ -40,4 +40,4 @@ async function run(engine,name){
     await context.close();await browser.close();
   }
 }
-(async()=>{await run(chromium,'Chromium');await run(webkit,'WebKit');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await run(chromium,'Chromium');if(!process.env.HF_CHROMIUM_ONLY)await run(webkit,'WebKit');})().catch(e=>{console.error(e);process.exitCode=1;});

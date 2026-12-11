@@ -111,4 +111,30 @@ test('server rejects unstructured, fabricated and unverified receipts before sav
   assert.equal((await largeReplay.json()).report.id,largeReport.id);
   assert.equal(JSON.parse(fs.readFileSync(path.join(tmp,'reports.json'))).length,3);
   assert.equal(writes,0,'isolated receipt tests never write inventory');
+  // Archived orders can retain an old Shopify SKU after the catalog is fixed.
+  // Use the two verified label codes from the collision, with a synthetic order.
+  unavailable=false;
+  delivery.orderId='gid://shopify/Order/127';
+  delivery.orderName='#127';
+  const shared='641837885134';
+  delivery.items=[
+    {sku:shared,title:'Turkey Bacon Cheddar Egg Muffins',expectedQty:3,pickedQty:3,status:'picked',scanCodes:[shared]},
+    {sku:shared,title:'Buffin Muffin — Tiramisu',expectedQty:12,pickedQty:12,status:'picked',scanCodes:[shared,'641837881655']},
+  ];
+  const {countKeys}=require('../receiving-counts');
+  const keys=[...countKeys(delivery.items).values()];
+  const old=body();old.scannedCounts={[shared]:12};
+  const denied=await post(old);assert.equal(denied.status,400);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(tmp,'reports.json'))).length,3);
+  const independent=body();independent.scannedCounts={[keys[0]]:3,[keys[1]]:12};
+  const independentResponse=await post(independent);
+  const independentResult=await independentResponse.json();
+  assert.equal(independentResponse.status,200,JSON.stringify(independentResult));
+  assert.deepEqual(independentResult.report.items.map(i=>i.actuallyReceived),[3,12]);
+  assert.equal(independentResult.report.inventoryReconciliation.status,'requires_review');
+  assert.equal(independentResult.report.automation,undefined);
+  assert.equal((await (await post(independent)).json()).report.id,independentResult.report.id);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(tmp,'reports.json'))).length,4);
+  assert.equal(writes,0);
+
 });
