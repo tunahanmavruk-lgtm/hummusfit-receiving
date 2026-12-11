@@ -6,9 +6,10 @@ const root=path.resolve(__dirname,'..');
 const expected={orderId:'gid://shopify/Order/100',orderName:'#100',pickedBy:'Test',crateCount:1,items:[
   {sku:'WRAP',title:'Crispy Chicken Wrap',expectedQty:2,pickedQty:2,status:'picked'},
   {sku:'BOWL',title:'Zeus Bowl',scanCodes:['123456789099'],expectedQty:1,pickedQty:1,status:'picked'}]};
-async function fixture(browser,{failStorage=false,conflict=false,initialUnavailable=false,savedReceipt=false}={}){
+async function fixture(browser,{failStorage=false,conflict=false,initialUnavailable=false,savedReceipt=false,items=null}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}}),page=await context.newPage();
   const errors=[],posts=[];let report=null,first=true,catalogStatus='matched',currentExpected=structuredClone(expected),expectedStatus=initialUnavailable?409:200;
+  if(items)currentExpected.items=structuredClone(items);
   if(savedReceipt)report={id:'Holbrook::saved',store:'Holbrook',orderId:expected.orderId,receivedBy:'Staff',submittedAt:'2026-10-27T14:00:00Z',items:[],hasErrors:false,automation:{status:'complete'}};
   page.on('pageerror',e=>errors.push(e.message));
   if(failStorage)await page.addInitScript(()=>{Storage.prototype.setItem=function(){throw new Error('Storage is full');};});
@@ -29,14 +30,14 @@ async function fixture(browser,{failStorage=false,conflict=false,initialUnavaila
       if(first){first=false;return route.abort('failed');} // server saved; acknowledgment lost
       return route.fulfill({json:{ok:true,replayed:true,report}});
     }
-    const file=path.join(root,'public',p);
+    const file=p==='/receiving-counts.js'?path.join(root,p):path.join(root,'public',p);
     if(p.endsWith('.css')&&fs.existsSync(file))return route.fulfill({contentType:'text/css',body:fs.readFileSync(file,'utf8')});
     if(p.endsWith('.png')&&fs.existsSync(file))return route.fulfill({contentType:'image/png',body:fs.readFileSync(file)});
     if(p.endsWith('.js')&&fs.existsSync(file))return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(file,'utf8')});
     return route.fulfill({status:404,body:''});
   });
   await page.goto('http://receiving.test/receiving/Holbrook?access=test-only');
-  if(initialUnavailable)await page.getByText('Today’s delivery is not yet verified for receiving.',{exact:false}).waitFor();
+  if(initialUnavailable)await page.locator('#mainContent .error-state').filter({hasText:'Today’s delivery is not yet verified for receiving.'}).waitFor();
   else if(savedReceipt)await page.getByText('Receiving report saved.',{exact:false}).waitFor();
   else await page.locator('#receivedByInput').waitFor();
   return {page,context,posts,errors,setCatalogStatus(value){catalogStatus=value;},setUnavailable(){expectedStatus=409;},setDelivery(value){currentExpected=value;expectedStatus=200;}};
@@ -48,7 +49,7 @@ async function counts(page){
   await page.locator('[data-confirm-key="BOWL"]').click();
 }
 async function run(engine,name){
-  const browser=await engine.launch({headless:true});
+  const browser=await engine.launch({headless:true,...(name==='Chromium'&&process.env.HF_CHROMIUM_PATH?{executablePath:process.env.HF_CHROMIUM_PATH}:{})});
   try {
     const f=await fixture(browser),{page}=f;
     await page.locator('#deliverySearch').fill('chicken');
@@ -182,7 +183,27 @@ async function run(engine,name){
     assert.equal(await unmatched.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'phone layout must not overflow horizontally');
     await unmatched.page.setViewportSize({width:390,height:844});await unmatched.page.screenshot({path:'/tmp/hf-receiving-search-'+name.toLowerCase()+'.png',fullPage:true});
     await unmatched.context.close();
+    const shared='641837885134';
+    const collision=await fixture(browser,{items:[
+      {sku:shared,title:'Turkey Bacon Cheddar Egg Muffins',scanCodes:[shared],expectedQty:3,pickedQty:3,status:'picked'},
+      {sku:shared,title:'Buffin Muffin — Tiramisu',scanCodes:[shared,'641837881655'],expectedQty:12,pickedQty:12,status:'picked'},
+    ]});
+    const muffin=collision.page.locator('.item-row').filter({hasText:'Turkey Bacon Cheddar Egg Muffins'});
+    const tiramisu=collision.page.locator('.item-row').filter({hasText:'Buffin Muffin — Tiramisu'});
+    await muffin.locator('.confirm-btn').click();
+    assert.equal(await muffin.locator('.item-count').textContent(),'3 / 3');
+    assert.equal(await tiramisu.locator('.item-count').textContent(),'0 / 12');
+    await tiramisu.locator('.confirm-btn').click();
+    assert.equal(await muffin.locator('.item-count').textContent(),'3 / 3');
+    assert.equal(await tiramisu.locator('.item-count').textContent(),'12 / 12');
+    await collision.page.reload();
+    await tiramisu.locator('.item-count').waitFor();
+    assert.equal(await muffin.locator('.item-count').textContent(),'3 / 3');
+    assert.equal(await tiramisu.locator('.item-count').textContent(),'12 / 12');
+    assert.equal(collision.posts.length,0);
+    assert.deepEqual(collision.errors,[]);
+    await collision.context.close();
     console.log(name+': completed-page rollover, active-draft preservation, waiting-to-ready refresh, item search, hidden unresolved items, strict quantities, blocked text, unverified extras and retry, refresh, zero counts, extra barcodes, lost response, frozen retry, same payload, completed screen, storage failure and conflict passed');
   } finally {await browser.close();}
 }
-(async()=>{await run(chromium,'Chromium');await run(webkit,'WebKit');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await run(chromium,'Chromium');if(!process.env.HF_CHROMIUM_ONLY)await run(webkit,'WebKit');})().catch(e=>{console.error(e);process.exitCode=1;});

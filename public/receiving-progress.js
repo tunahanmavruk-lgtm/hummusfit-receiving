@@ -1,23 +1,39 @@
 (function(root, factory){
-  if(typeof module === 'object' && module.exports) module.exports = factory();
-  else root.HFReceivingProgress = factory();
-})(typeof window === 'undefined' ? globalThis : window, function(){
+  if(typeof module === 'object' && module.exports) module.exports = factory(require('../receiving-counts'));
+  else root.HFReceivingProgress = factory(root.HFReceivingCounts);
+})(typeof window === 'undefined' ? globalThis : window, function(counts){
   'use strict';
+  if(!counts)return null;
+  var countKeys=counts.countKeys,legacyKey=counts.legacyKey;
   var stores = ['Bellmore','Deer Park','Islip','Farmingdale','Holbrook','Huntington','Island Park','Lake Grove','Lindenhurst','Lynbrook','Miller Place','Ronkonkoma','Selden','Woodbury'];
   function canonical(value){ return String(value || '').split(',').map(function(s){return s.trim();}).sort().join(','); }
   function key(store, order){ return 'hf-receiving-draft-v1:' + encodeURIComponent(store) + ':' + encodeURIComponent(canonical(order)); }
+  function migrateSharedCounts(draft){
+    var items=draft.expected.items||[], keys=countKeys(items);
+    var shared=[...new Set(items.filter(function(item){return keys.get(item)!==legacyKey(item);}).map(legacyKey))];
+    var unsafe=shared.filter(function(key){
+      return Object.hasOwn(draft.scannedCounts||{},key)||Object.hasOwn(draft.resolvedKeys||{},key)||
+        Object.hasOwn(draft.pending?.scannedCounts||{},key);
+    });
+    if(!unsafe.length)return null;
+    if(draft.pending||draft.completedReportId)return {reviewRequired:true};
+    var updated=JSON.parse(JSON.stringify(draft));
+    for(var key of unsafe){delete updated.scannedCounts?.[key];delete updated.resolvedKeys?.[key];}
+    return {draft:updated,reviewRequired:false};
+  }
   function signature(expected){
-    var items=(expected.items || []).map(function(i){return [i.sku || i.title,i.expectedQty,i.pickedQty,i.status];}).sort(function(a,b){return JSON.stringify(a).localeCompare(JSON.stringify(b));});
+    var source=expected.items||[], keys=countKeys(source);
+    var items=source.map(function(i){return [keys.get(i),i.expectedQty,i.pickedQty,i.status];}).sort(function(a,b){return JSON.stringify(a).localeCompare(JSON.stringify(b));});
     return JSON.stringify([expected.foodShipmentKey||null,items]);
   }
   function rebase(draft,current){
     if(draft.pending || canonical(draft.expected.orderId)!==canonical(current.orderId))return {reviewRequired:true};
-    var key=function(i){return i.sku||i.title;},old=draft.expected.items||[],fresh=current.items||[];
-    var oldKeys=old.map(key).sort(),newKeys=fresh.map(key).sort();
+    var old=draft.expected.items||[],fresh=current.items||[],before=countKeys(old),after=countKeys(fresh);
+    var oldKeys=[...before.values()].sort(),newKeys=[...after.values()].sort();
     if(JSON.stringify(oldKeys)!==JSON.stringify(newKeys)||new Set(newKeys).size!==newKeys.length)return {reviewRequired:true};
     var result=JSON.parse(JSON.stringify(draft)),changed=[];
     for(var i=0;i<fresh.length;i++){
-      var item=fresh[i],id=key(item),prior=old.find(function(p){return key(p)===id;});
+      var item=fresh[i],id=after.get(item),prior=old.find(function(p){return before.get(p)===id;});
       if(prior.sku!==item.sku)return {reviewRequired:true};
       var hasCount=Object.prototype.hasOwnProperty.call(result.scannedCounts||{},id),count=hasCount?result.scannedCounts[id]:0;
       if(!Number.isSafeInteger(count)||count<0||count>100000||(item.status==='missing'&&count>0))return {reviewRequired:true};
@@ -71,5 +87,5 @@
       }
     };
   }
-  return { enabled: function(store){return stores.indexOf(store)!==-1;}, canonical:canonical, signature:signature, rebase:rebase, create:create };
+  return { enabled: function(store){return stores.indexOf(store)!==-1;}, canonical:canonical, signature:signature, rebase:rebase, countKeys:countKeys, migrateSharedCounts:migrateSharedCounts, create:create };
 });

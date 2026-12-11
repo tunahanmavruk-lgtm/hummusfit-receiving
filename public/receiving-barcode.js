@@ -21,10 +21,13 @@
       return value && (scanned.has(value) || variants(value).has(String(code).trim()));
     });
   }
-  function expectedItem(items, code){
-    var found = (items || []).filter(function(item){
+  function matchingItems(items, code){
+    return (items || []).filter(function(item){
       return matches(code, item.scanCodes || [item.sku]);
     });
+  }
+  function expectedItem(items, code){
+    var found = matchingItems(items, code);
     return found.length === 1 ? found[0] : null;
   }
   function confirmedTotal(value){
@@ -32,7 +35,7 @@
     var count=Number(String(value).trim());
     return Number.isSafeInteger(count)&&count>=0&&count<=1000 ? count : null;
   }
-  var api = { matches:matches, expectedItem:expectedItem, confirmedTotal:confirmedTotal };
+  var api = { matches:matches, expectedItem:expectedItem, ambiguous:function(items,code){return matchingItems(items,code).length>1;}, confirmedTotal:confirmedTotal };
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HFReceivingBarcode = api;
 })(typeof window !== 'undefined' ? window : globalThis);

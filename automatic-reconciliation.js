@@ -6,6 +6,7 @@ const RELEASE='receiving-auto-2026-10-13-v1';
 const CUTOVER=Date.parse('2026-10-13T20:21:19Z');
 
 function queueReport(report) {
+  if(report.sharedProductCodeReview) return report;
   if(POS_STORES.has(report.store)&&Date.parse(report.submittedAt)>=CUTOVER) {
     report.automation={version:RELEASE,status:'queued',attempts:0,nextAttemptAt:Date.now(),results:[]};
   }

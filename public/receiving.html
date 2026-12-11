@@ -13,8 +13,9 @@
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <script async src="/vendor/html5-qrcode-2.3.8.min.js"></script>
 <script src="/receiving-policy.js"></script>
-<script src="/receiving-barcode.js"></script>
-<script src="/receiving-progress.js?v=20261106-1"></script>
+<script src="/receiving-barcode.js?v=20261211-1"></script>
+<script src="/receiving-counts.js?v=20261211-1"></script>
+<script src="/receiving-progress.js?v=20261211-1"></script>
 <style>
   :root{
     --bg:#FFFFFF;
@@ -443,6 +444,16 @@
     try {
       var draft=draftStore.read(expected.orderId);
       if(draft){
+        var migrated=progress.migrateSharedCounts(draft);
+        if(migrated && migrated.reviewRequired){
+          restoreDraft(draft);draftMismatch=true;
+          submissionError='This saved receipt has a shared product code. Its original data is preserved; ask logistics to verify whether it was already submitted.';
+          return;
+        }
+        if(migrated){
+          draftStore.archive(draft);draft=migrated.draft;
+          submissionError='Two items shared a product code. Their old combined count was archived. Recount those two rows separately; other counts are unchanged.';
+        }
         restoreDraft(draft);
         if(progress.signature(draft.expected)!==progress.signature(expected)){
           // Never silently apply old confirmations to changed picking data.
@@ -520,7 +531,11 @@
     if(navigator.vibrate) navigator.vibrate(18);
   }
 
-  function itemKey(item){ return item.sku || item.title; }
+  var countKeyItems=null, countKeyMap=null;
+  function itemKey(item){
+    if(countKeyItems!==expected.items){countKeyMap=progress.countKeys(expected.items);countKeyItems=expected.items;}
+    return countKeyMap.get(item);
+  }
   function needsPhysicalCount(item){
     return item.status !== 'missing' || Boolean(expected.foodShipmentKey && categoryForItem(item)==='food');
   }
@@ -1128,6 +1143,11 @@
     // new physical item, ignore it until it actually disappears first.
     if(scanned === currentlyVisibleCode) return;
     currentlyVisibleCode = scanned;
+
+    if(window.HFReceivingBarcode.ambiguous(expected.items,scanned)){
+      document.getElementById('scanProgressLabel').textContent='This code matches more than one delivery item. Count the correct named row manually. Nothing was added.';
+      return;
+    }
 
     if(scanMode === 'extra'){
       if(extraScanPending) return;

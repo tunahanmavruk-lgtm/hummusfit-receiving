@@ -1,3 +1,4 @@
+const { countKeys } = require('./receiving-counts');
 const { canonicalOrder } = require('./receipt-submission');
 const { categoryForItem } = require('./receiving-policy');
 
@@ -10,12 +11,13 @@ function verifiedDelivery(body, delivery) {
   if ((delivery.foodShipmentKey || null) !== (body.foodShipmentKey || null) ||
       (delivery.foodShipmentKey && (!/^[a-f0-9]{64}$/.test(delivery.foodShipmentKey) ||
         !Number.isFinite(Date.parse(delivery.shipmentVerifiedAt))))) throw changed();
-  const key = i => i.sku || i.title;
-  const submitted = new Map(body.expectedItems.map(i => [key(i), i]));
+  const clientKeys = countKeys(body.expectedItems);
+  const expectedKeys = countKeys(delivery.items);
+  const submitted = new Map(body.expectedItems.map(i => [clientKeys.get(i), i]));
   const seen = new Set();
   for (const item of delivery.items) {
-    const id = key(item), client = submitted.get(id);
-    if (!id || seen.has(id) || !client || client.title !== item.title ||
+    const id = expectedKeys.get(item), client = submitted.get(id);
+    if (!id || seen.has(id) || !client || client.title !== item.title || (client.sku || '') !== (item.sku || '') ||
         Number(client.expectedQty) !== Number(item.expectedQty) || client.pickedQty !== item.pickedQty ||
         !Number.isSafeInteger(item.pickedQty) || item.pickedQty < 0 ||
         !Number.isSafeInteger(Number(item.expectedQty)) || Number(item.expectedQty) < 0) throw changed();

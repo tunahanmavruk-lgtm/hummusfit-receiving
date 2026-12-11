@@ -125,6 +125,12 @@ function confirmedUnitShortage(report, discrepancy, correction) {
 }
 
 function reconciliationStatus(report) {
+  if(report.sharedProductCodeReview&&!report.supersededBy) return {
+    status:'requires_review',label:'Shared product code — inventory review required',
+    detail:'Physical counts were saved separately. No automatic inventory changes were started for this receipt.',
+    discrepancyLines:discrepancyEntries(report).length,correctedCount:0,
+    pendingCount:discrepancyEntries(report).length,correctionLines:[],postedUnits:0,
+  };
   if(report.supersededBy && report.supersession?.confirmedAt) return {
     status:'superseded',label:'Superseded by confirmed latest receipt',
     detail:`Use report ${report.supersededBy}. Original counts are retained for audit; no inventory was changed by superseding this report.`,
