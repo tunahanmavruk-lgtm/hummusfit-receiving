@@ -4,6 +4,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const QRCode = require("qrcode");
 const { freshReceivingPath, currentReceivingEntry } = require('./receiving-entry');
+const { countKeys } = require("./receiving-counts");
 const { buildReceivingPolicy, receiptCountKey } = require("./receiving-policy");
 const { reconciliationStatus, warehouseReviewLines, POS_STORES } = require("./reconciliation-status");
 const { cleanExtraLines, verifyExtraLines } = require("./receiving-extra-evidence");
@@ -383,10 +384,19 @@ async function submitReceipt(req, res) {
     } catch(e) { return res.status(400).json({notSaved:true,code:"delivery_details_changed",error:e.message}); }
   }
 
+  let countKeyMap;
+  try { countKeyMap = countKeys(expectedItems); }
+  catch (e) { return res.status(400).json({error:e.message,notSaved:true}); }
+  const hasSharedCountKeys=expectedItems.some(item=>countKeyMap.get(item)!==(item.sku||item.title));
+  if(hasSharedCountKeys && expectedItems.some(item=>
+    Object.hasOwn(scannedCounts,item.sku||item.title)&&countKeyMap.get(item)!==(item.sku||item.title))) {
+    return res.status(400).json({error:'Reopen Receiving and recount the rows with shared product codes.',notSaved:true,code:'delivery_details_changed'});
+  }
   let totalExpected = 0;
   let totalDiscrepant = 0;
   const itemResults = expectedItems.map((item) => {
-    const scannedQty = scannedCounts[item.sku || item.title] || 0;
+    const countKey = countKeyMap.get(item);
+    const scannedQty = Object.hasOwn(scannedCounts,countKey) ? scannedCounts[countKey] : 0;
     const diff = scannedQty - item.pickedQty; // negative = short, positive = extra
     const orderedQty = Number.isSafeInteger(Number(item.expectedQty)) && Number(item.expectedQty) >= 0
       ? Number(item.expectedQty) : null;
@@ -398,6 +408,7 @@ async function submitReceipt(req, res) {
     return {
       title: item.title,
       sku: item.sku || "",
+      ...(countKey!==(item.sku||item.title)?{countKey}:{}),
       orderedQty,
       expectedFromPicking: item.pickedQty,
       actuallyReceived: scannedQty,
@@ -456,6 +467,7 @@ async function submitReceipt(req, res) {
     errorPercent,
     posInventoryWritesEnabled: false,
     posInventoryResults: [],
+    ...(hasSharedCountKeys ? {sharedProductCodeReview:true} : {}),
     ...(delivery?.foodShipmentKey ? {foodShipmentKey:delivery.foodShipmentKey,shipmentVerifiedAt:delivery.shipmentVerifiedAt} : {}),
     // Only server-verified Shopify adjustment groups may populate this.
     // A discrepancy is never marked solved merely because a scan was saved.
@@ -477,7 +489,7 @@ async function submitReceipt(req, res) {
   }
 
   const retail = expectedItems.filter((item) => buildReceivingPolicy(item).category === "retail_essentials");
-  if (STORES.includes(store) && retail.length) {
+  if (!report.sharedProductCodeReview && STORES.includes(store) && retail.length) {
     const token = signPosReceiptToken();
     if (!token || !orderId) {
       report.posInventoryResults = [{ status: "requires_review", error: "Secure POS receipt or order ID is not configured" }];
@@ -757,6 +769,7 @@ app.get(["/", "/index.html"], requireReportsManager, (req, res) => {
 app.get("/receiving.html", (req, res) => res.status(404).send("Not found"));
 
 require('./facts-report-export').registerFactsReportExport(app, {readReports:loadReports,verifyToken:verifyLogisticsToken});
+app.get("/receiving-counts.js", (_req, res) => res.sendFile(path.join(__dirname, "receiving-counts.js")));
 app.use(express.static(path.join(__dirname, "public")));
 
 const receivingWorker=createReconciliationWorker({

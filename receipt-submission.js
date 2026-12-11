@@ -1,3 +1,4 @@
+const { countKeys } = require('./receiving-counts');
 const crypto = require('node:crypto');
 const { cleanExtraLines } = require('./receiving-extra-evidence');
 
@@ -15,7 +16,7 @@ const sorted = rows => rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.
 
 function receiptFingerprint(report) {
   return digest([report.store, canonicalOrder(report.orderId),
-    sorted(report.items.map(i => [i.sku || i.title, i.orderedQty, i.expectedFromPicking, i.actuallyReceived])),
+    sorted(report.items.map(i => [i.countKey || i.sku || i.title, i.orderedQty, i.expectedFromPicking, i.actuallyReceived])),
     sorted((report.extraItems || []).map(i => [i.code, i.qty])),
     ...(report.foodShipmentKey?[report.foodShipmentKey]:[])]);
 }
@@ -29,18 +30,19 @@ function submissionIdentity(body) {
   if (body.submissionId != null && !/^[a-zA-Z0-9_-]{16,100}$/.test(body.submissionId)) {
     throw new Error('Invalid receipt submission ID. Keep this draft and contact logistics.');
   }
+  if (body.expectedItems.some(i => !i || typeof i !== 'object')) throw new Error('Select products from the delivery; typed descriptions cannot be submitted.');
+  const countKeyMap = countKeys(body.expectedItems);
   const keys = new Set();
   const items = body.expectedItems.map(i => {
-    if (!i || typeof i !== 'object') throw new Error('Select products from the delivery; typed descriptions cannot be submitted.');
-    const key = i.sku || i.title;
+    const key = countKeyMap.get(i);
     const qty = Object.hasOwn(body.scannedCounts, key) ? body.scannedCounts[key] : 0;
     if (typeof key !== 'string' || !key.trim() || keys.has(key) || !Number.isSafeInteger(qty) || qty < 0 || qty > 100000 ||
         !Number.isSafeInteger(i.pickedQty) || i.pickedQty < 0 ||
         !Number.isSafeInteger(Number(i.expectedQty)) || Number(i.expectedQty) < 0) {
-      throw new Error('Each delivery item needs a unique SKU and a whole-number received count (zero is allowed).');
+      throw new Error('Each delivery item needs a unique row and a whole-number received count (zero is allowed).');
     }
     keys.add(key);
-    return { sku: i.sku, title: i.title, orderedQty: Number(i.expectedQty), expectedFromPicking: i.pickedQty, actuallyReceived: qty };
+    return { sku: i.sku, title: i.title, countKey:key, orderedQty: Number(i.expectedQty), expectedFromPicking: i.pickedQty, actuallyReceived: qty };
   });
   if (Object.keys(body.scannedCounts).some(k => !keys.has(k))) throw new Error('Some saved counts do not belong to this delivery. Contact logistics; do not discard your draft.');
   const fingerprint = receiptFingerprint({ store: body.store, orderId: body.orderId, items,foodShipmentKey:body.foodShipmentKey,
