@@ -22,6 +22,8 @@ const receivingShipmentHeaders = {'X-HF-Receiving-Food-Shipment':FOOD_SHIPMENT_V
 const foodShipmentPilotArmed = process.env.FOOD_SHIPMENT_PILOT === 'Huntington';
 
 function supportsFoodShipment(store, delivery) {
+  if (delivery?.foodShipmentKey) return delivery.foodShipmentVersion===FOOD_SHIPMENT_VERSION &&
+    Number.isFinite(Date.parse(delivery.shipmentVerifiedAt));
   return !foodShipmentPilotArmed || store!=='Huntington' || delivery?.foodShipmentVersion===FOOD_SHIPMENT_VERSION;
 }
 
@@ -253,7 +255,7 @@ app.get("/api/expected/:store", requireStoreAccess, async (req, res) => {
     }
     if (!r.ok) return res.status(r.status).json(data);
     if (!supportsFoodShipment(store,data)) return res.status(503).json({
-      code:'current_delivery_unavailable',error:'Huntington receiving is waiting for the compatible shipping service.'
+      code:'current_delivery_unavailable',error:'Receiving is waiting for the compatible shipping service.'
     });
     res.json(data);
   } catch (err) {
@@ -791,6 +793,7 @@ const receivingWorker=createReconciliationWorker({
 });
 app.get('/api/receiving-automation-health',(_req,res)=>res.json({version:AUTOMATION_RELEASE,stores:14,durableQueue:true,
   foodShipmentVersion:FOOD_SHIPMENT_VERSION,
+  foodShipmentStores:POS_STORES.size,
   foodShipmentReady:foodShipmentPilotArmed && !!HF_LOGISTICS_HANDOFF_SECRET && process.env.RECEIVING_AUTOMATION_ENABLED!=='false' &&
     (!process.env.RAILWAY_ENVIRONMENT_ID || fs.existsSync('/data')),
   receivingProgress:'draft-retry-2026-10-14-v1',idempotentSubmission:true,
