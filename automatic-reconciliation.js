@@ -47,7 +47,7 @@ function createReconciliationWorker({loadReports,saveReports,request,readProof,n
     }
     update(report.id,r=>{r.automation.status='processing';r.automation.attempts++;r.automation.lastAttemptAt=new Date(now()).toISOString();});
     const food=(report.items||[]).some(i=>i.receivingCategory==='food'&&
-      (i.orderDiff!==0 || (report.foodShipmentKey && i.expectedFromPicking!==i.orderedQty)))||(report.extraItems||[]).length;
+      (i.orderDiff!==0 || (report.foodShipmentKey && (i.expectedFromPicking!==i.orderedQty||i.foodIdentityReview===true))))||(report.extraItems||[]).length;
     if(food) {
       try {
         const endpoint=report.foodShipmentKey?'/api/verified-food-receiving-correction':'/api/automatic-receiving-correction';
