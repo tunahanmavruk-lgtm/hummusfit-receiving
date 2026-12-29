@@ -486,7 +486,7 @@
       + escapeHtml(warning || (pendingSubmission ? 'Your confirmed counts are saved. Retry sends the same receipt, not another inventory correction.' :
         (draftRestored?'Saved progress restored. ':'')+'Progress is saved automatically on this device. A draft is not a submitted report.'))+'</div>';
     if(draftProblem) html+='<button class="retry-submit" id="saveDraftBtn" type="button">Try saving progress again</button>';
-    if(pendingSubmission && !receiptConflict && !draftMismatch) html+='<button class="retry-submit" id="retrySubmitBtn" type="button" '+(submissionInFlight?'disabled':'')+'>'+(submissionInFlight?'Sending saved receipt…':'Retry / confirm saved receipt')+'</button>';
+    if(pendingSubmission && !receiptConflict && !draftMismatch && !expected?.shopifyReviewPending) html+='<button class="retry-submit" id="retrySubmitBtn" type="button" '+(submissionInFlight?'disabled':'')+'>'+(submissionInFlight?'Sending saved receipt…':'Retry / confirm saved receipt')+'</button>';
     if(!pendingSubmission && !draftMismatch && otherDrafts.length){
       html+='<div class="progress-notice warning">An unfinished draft for '+escapeHtml(otherDrafts[0].expected.orderName || 'another delivery')+' is also saved on this device. <button id="resumeDraftBtn" type="button">Resume that draft</button></div>';
     }
@@ -606,6 +606,9 @@
             expected=result.data;confirmFinish=false;
             submissionError='Delivery contents updated. Please check every item in the updated list.';
             notice.textContent=submissionError;render();return;
+          }
+          if(!finishedReport && Boolean(expected.shopifyReviewPending)!==Boolean(result.data.shopifyReviewPending)){
+            expected=result.data;confirmFinish=false;render();
           }
           if(restoredPage&&finishedReport){openFreshReceiving();return;}
           notice.hidden=true;document.getElementById('mainContent').hidden=false;return;
@@ -849,6 +852,7 @@
     var active=document.activeElement,searchFocused=active && active.id==='deliverySearch';
     var searchSelection=searchFocused?active.selectionStart:null;
     var html = progressHtml()+etaCardHtml();
+    if(expected.shopifyReviewPending)html+='<div class="progress-notice warning">Shopify logistics review pending. You can count items and save this draft on this device. Final submission and inventory posting remain locked until logistics verifies the shipment.</div>';
     html += '<fieldset class="receipt-editor" '+(progressEnabled && (pendingSubmission || draftMismatch || receiptConflict)?'disabled':'')+'>';
     html += '<div class="picked-by-note">' + pickerAvatar(expected.pickedBy) + '<span>Picked by ' + escapeHtml(expected.pickedBy || 'Unknown') + '</span></div>';
     html += '<div class="received-by-field">'
@@ -928,7 +932,9 @@
     if(blockedExtras.length){
       html += '<div class="progress-notice warning">An extra item needs verification, has a duplicate product code, or belongs on an existing order line. Scan its exact barcode/SKU again, or ask logistics to identify it. For an item already on this delivery, enter its total on the order line and remove the duplicate extra. Keep all physical discrepancies recorded before submitting.</div>';
     }
-    if(pendingLookupCount || blockedExtras.length){
+    if(expected.shopifyReviewPending){
+      html+='<button class="finish-btn pending" id="finishBtn" disabled>Draft only — waiting for logistics review</button>';
+    } else if(pendingLookupCount || blockedExtras.length){
       html += '<button class="finish-btn pending" id="finishBtn" disabled>'+(pendingLookupCount?'Checking product codes…':'Verify wrong / extra items before finishing')+'</button>';
     } else if(unresolvedCount > 0){
       html += '<button class="finish-btn pending" id="finishBtn" disabled>⚠ Confirm ' + unresolvedCount + ' more item' + (unresolvedCount === 1 ? '' : 's') + ' before finishing</button>';
@@ -936,7 +942,7 @@
       html += '<button class="finish-btn" id="finishBtn">✓ Finish Receiving Check</button>';
     }
     html += '</fieldset>';
-    if(progressEnabled && confirmFinish && !pendingSubmission){
+    if(progressEnabled && confirmFinish && !pendingSubmission && !expected.shopifyReviewPending){
       html+='<div class="progress-notice warning">Confirm these are the actual counts received, including zeros and wrong/extra items. This submits the report and starts verification.</div><button class="confirm-submit" id="confirmSubmitBtn" type="button">Confirm and submit receiving report</button><button id="cancelSubmitBtn" type="button">Keep checking</button>';
     }
     main.innerHTML = html;
@@ -1270,7 +1276,7 @@
   }
 
   function finishCheck(){
-    if(submissionInFlight) return;
+    if(submissionInFlight || expected?.shopifyReviewPending) return;
     if(progressEnabled && (pendingSubmission || finishedReport || receiptConflict || draftMismatch)) return;
     if(progressEnabled && blockedExtraCodes().length){submissionError='Verify every wrong/extra product code before submitting. Your draft is saved.';render();return;}
     if(pendingLookupCount){submissionError='Please wait for the barcode lookup to finish before submitting.';render();return;}
@@ -1335,6 +1341,7 @@
   }
 
   function prepareSubmission(){
+    if(expected?.shopifyReviewPending)return;
     if(pendingSubmission || submissionInFlight || finishedReport || receiptConflict || draftMismatch) return;
     if(progressEnabled && blockedExtraCodes().length){submissionError='Verify every wrong/extra product code before submitting. Your draft is saved.';render();return;}
     if(pendingLookupCount){submissionError='Wait for barcode lookups to finish.';render();return;}
@@ -1354,6 +1361,7 @@
   }
 
   function sendPendingReceipt(){
+    if(expected?.shopifyReviewPending)return;
     if(!pendingSubmission || submissionInFlight || finishedReport || receiptConflict || draftMismatch) return;
     if(!saveProgress()){render();return;}
     submissionInFlight=true;submissionError='';render();

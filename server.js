@@ -22,6 +22,7 @@ const receivingShipmentHeaders = {'X-HF-Receiving-Food-Shipment':FOOD_SHIPMENT_V
 const foodShipmentPilotArmed = process.env.FOOD_SHIPMENT_PILOT === 'Huntington';
 
 function supportsFoodShipment(store, delivery) {
+  if (delivery?.shopifyReviewPending) return false;
   if (delivery?.foodShipmentKey) return delivery.foodShipmentVersion===FOOD_SHIPMENT_VERSION &&
     Number.isFinite(Date.parse(delivery.shipmentVerifiedAt));
   return !foodShipmentPilotArmed || store!=='Huntington' || delivery?.foodShipmentVersion===FOOD_SHIPMENT_VERSION;
@@ -232,7 +233,10 @@ app.get("/api/expected/:store", requireStoreAccess, async (req, res) => {
   res.set("Cache-Control", "private, no-store");
   const store = req.params.store;
   try {
-    const r = await readRouteBoard(`picked:${store}`, `${ROUTE_BOARD_URL}/api/picked-summary/${encodeURIComponent(store)}`, { headers: receivingShipmentHeaders }, 30000);
+    const draftToken = signReceivingReviewToken(store);
+    const headers = draftToken ? {...receivingShipmentHeaders,
+      'X-HF-Receiving-Review-Draft':'v1',Authorization:`Bearer ${draftToken}`} : receivingShipmentHeaders;
+    const r = await readRouteBoard(`picked:${store}`, `${ROUTE_BOARD_URL}/api/picked-summary/${encodeURIComponent(store)}`, { headers }, 30000);
     const rawText = r.text;
     let data;
     try {
@@ -254,7 +258,13 @@ app.get("/api/expected/:store", requireStoreAccess, async (req, res) => {
       });
     }
     if (!r.ok) return res.status(r.status).json(data);
-    if (!supportsFoodShipment(store,data)) return res.status(503).json({
+    if (!supportsFoodShipment(store,data) && !(
+      draftToken && data.shopifyReviewPending === true &&
+      data.foodShipmentVersion===FOOD_SHIPMENT_VERSION &&
+      /^[a-f0-9]{64}$/.test(data.foodShipmentKey||'') && !data.shipmentVerifiedAt &&
+      data.stopName===store && /^gid:\/\/shopify\/Order\/\d+$/.test(data.orderId||'') &&
+      Array.isArray(data.items)
+    )) return res.status(503).json({
       code:'current_delivery_unavailable',error:'Receiving is waiting for the compatible shipping service.'
     });
     res.json(data);
@@ -287,6 +297,13 @@ app.get("/api/eta/:store", requireStoreAccess, async (req, res) => {
 // Called once the receiving employee finishes scanning everything —
 // compares what they actually scanned against the expected picked
 // quantities, builds the report, and saves it permanently.
+function signReceivingReviewToken(store) {
+  if (!HF_LOGISTICS_HANDOFF_SECRET || !POS_STORES.has(store)) return null;
+  const payloadPart=Buffer.from(JSON.stringify({sub:'hummusfit-receiving',store,scope:['receiving.review.read'],
+    exp:Math.floor(Date.now()/1000)+60})).toString('base64url');
+  const signature=crypto.createHmac('sha256',HF_LOGISTICS_HANDOFF_SECRET).update(payloadPart).digest('base64url');
+  return `${payloadPart}.${signature}`;
+}
 function signPosReceiptToken() {
   if (!HF_LOGISTICS_HANDOFF_SECRET) return null;
   const payloadPart = Buffer.from(JSON.stringify({
