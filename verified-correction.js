@@ -50,7 +50,8 @@ function verifiedShipmentCorrection(report, sku, {basis,node}, groupId) {
       node?.id!==groupId || node.referenceDocumentUri!==`gid://agent-hazar-receiving/FoodCorrection/${correctionKey(report,sku)}` ||
       !Number.isFinite(Date.parse(node.createdAt)) || Date.parse(node.createdAt)<Math.floor(Date.parse(report.submittedAt)/1000)*1000 ||
       changes.length!==1 || changes[0].delta!==basis.delta || changes[0].item?.id!==basis.inventoryItemId ||
-      changes[0].item?.sku!==sku || changes[0].location?.id!==locationId) {
+      changes[0].item?.sku!==(basis.currentSku||sku) || changes[0].location?.id!==locationId ||
+      (basis.currentSku&&(!/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(basis.variantId||'')||basis.currentSku===sku))) {
     throw new Error('Shopify correction does not match this shipment and store credit');
   }
   return {...correction,adjustmentId:node.id,postedAt:node.createdAt,referenceDocumentUri:node.referenceDocumentUri};

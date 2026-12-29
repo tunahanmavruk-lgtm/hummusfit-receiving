@@ -229,6 +229,9 @@ app.get("/api/qr/:store", requireReportsManager, async (req, res) => {
 // Pulls real "what was actually picked" data from Route Board — this
 // is the ground truth the receiving employee's scans get checked
 // against, not just the original order.
+function validReviewDraftOrderId(value) {
+  try {return typeof value==='string'&&canonicalOrder(value).length>0;}catch{return false;}
+}
 app.get("/api/expected/:store", requireStoreAccess, async (req, res) => {
   res.set("Cache-Control", "private, no-store");
   const store = req.params.store;
@@ -262,7 +265,7 @@ app.get("/api/expected/:store", requireStoreAccess, async (req, res) => {
       draftToken && data.shopifyReviewPending === true &&
       data.foodShipmentVersion===FOOD_SHIPMENT_VERSION &&
       /^[a-f0-9]{64}$/.test(data.foodShipmentKey||'') && !data.shipmentVerifiedAt &&
-      data.stopName===store && /^gid:\/\/shopify\/Order\/\d+$/.test(data.orderId||'') &&
+      data.stopName===store && validReviewDraftOrderId(data.orderId) &&
       Array.isArray(data.items)
     )) return res.status(503).json({
       code:'current_delivery_unavailable',error:'Receiving is waiting for the compatible shipping service.'
@@ -430,6 +433,7 @@ async function submitReceipt(req, res) {
       ...(countKey!==(item.sku||item.title)?{countKey}:{}),
       orderedQty,
       expectedFromPicking: item.pickedQty,
+      ...(delivery?.foodShipmentKey&&item.foodIdentityReview===true?{foodIdentityReview:true}:{}),
       actuallyReceived: scannedQty,
       diff,
       orderDiff,
@@ -810,6 +814,7 @@ const receivingWorker=createReconciliationWorker({
 });
 app.get('/api/receiving-automation-health',(_req,res)=>res.json({version:AUTOMATION_RELEASE,stores:14,durableQueue:true,
   foodShipmentVersion:FOOD_SHIPMENT_VERSION,
+  foodIdentityVersion:'food-variant-inventory-v1',
   foodShipmentStores:POS_STORES.size,
   foodShipmentReady:foodShipmentPilotArmed && !!HF_LOGISTICS_HANDOFF_SECRET && process.env.RECEIVING_AUTOMATION_ENABLED!=='false' &&
     (!process.env.RAILWAY_ENVIRONMENT_ID || fs.existsSync('/data')),

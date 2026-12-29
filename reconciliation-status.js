@@ -157,7 +157,10 @@ function reconciliationStatus(report) {
       ...(manual ? {resolution:'verified_existing_manual',evidenceUrl:manual.evidence.url,createdBy:manual.evidence.createdBy,inventoryChanged:false} : {}) };
   });
   const correctedCount = correctionLines.filter((entry) => entry.status === "corrected").length;
-  const pendingCount = correctionLines.filter((entry) => entry.status === 'pending').length;
+  const identityPending=items.filter((item,index)=>report.foodShipmentKey&&item.foodIdentityReview===true&&
+    !discrepancies.some(d=>d.key===`item:${index}`)&&
+    !(report.foodShipmentMatches||[]).some(m=>m.discrepancyKey===`item:${index}`&&m.status==='matched'&&m.delta===0&&matchesFoodBasis(report,item,m))).length;
+  const pendingCount = correctionLines.filter((entry) => entry.status === 'pending').length+identityPending;
   const receiptExceptionCount = correctionLines.filter((entry) => entry.status === 'receipt_only').length;
   const backorderCount=correctionLines.filter(entry=>entry.status==='backordered'||entry.backorderedQty>0).length;
   const retail = items.filter((item) => item.receivingCategory === "retail_essentials");
@@ -188,6 +191,11 @@ function reconciliationStatus(report) {
         !latest || entry.postedAt > latest ? entry.postedAt : latest, null) : null,
     };
   }
+  if (identityPending) return {
+    status:"needs_review",label:"Changed SKU — store credit verification pending",
+    detail:"The physical receipt is saved; exact Shopify credit for the changed product identity is not yet verified.",
+    discrepancyLines:0,correctedCount:0,pendingCount:identityPending,correctionLines:[],postedUnits,
+  };
   if (conversionPending) return {
     status: "needs_review", label: "POS posting needs review",
     detail: "The receipt was saved, but at least one Retail Essentials sell-unit posting is not confirmed.",
