@@ -6,7 +6,7 @@ const root=path.resolve(__dirname,'..');
 const expected={orderId:'gid://shopify/Order/100',orderName:'#100',pickedBy:'Test',crateCount:1,items:[
   {sku:'WRAP',title:'Crispy Chicken Wrap',expectedQty:2,pickedQty:2,status:'picked'},
   {sku:'BOWL',title:'Zeus Bowl',scanCodes:['123456789099'],expectedQty:1,pickedQty:1,status:'picked'}]};
-async function fixture(browser,{failStorage=false,conflict=false,initialUnavailable=false,savedReceipt=false,items=null}={}){
+async function fixture(browser,{failStorage=false,conflict=false,initialUnavailable=false,savedReceipt=false,items=null,store='Holbrook'}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}}),page=await context.newPage();
   const errors=[],posts=[];let report=null,first=true,catalogStatus='matched',currentExpected=structuredClone(expected),expectedStatus=initialUnavailable?409:200;
   if(items)currentExpected.items=structuredClone(items);
@@ -18,9 +18,10 @@ async function fixture(browser,{failStorage=false,conflict=false,initialUnavaila
     const u=new URL(route.request().url()),p=u.pathname;
     if(u.hostname!=='receiving.test')return route.abort();
     if(p.startsWith('/receiving/'))return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(root,'public/receiving.html'),'utf8')});
-    if(p==='/api/expected/Holbrook')return route.fulfill({status:expectedStatus,json:expectedStatus===200?currentExpected:{code:'current_delivery_unavailable',error:'Today’s delivery is not yet verified for receiving.'}});
-    if(p==='/api/eta/Holbrook')return route.fulfill({json:{delivered:true,deliveredAt:'2026-10-14T13:00:00Z'}});
-    if(p==='/api/receiving-receipt/Holbrook')return route.fulfill({json:{ok:true,report:report&&report.orderId===u.searchParams.get('orderId')?report:null}});
+    if(p==='/api/expected/'+encodeURIComponent(store)&&expectedStatus===0)return route.abort();
+    if(p==='/api/expected/'+encodeURIComponent(store))return route.fulfill({status:expectedStatus,json:expectedStatus===200?currentExpected:{code:'current_delivery_unavailable',error:'Today’s delivery is not yet verified for receiving.'}});
+    if(p==='/api/eta/'+encodeURIComponent(store))return route.fulfill({json:{delivered:true,deliveredAt:'2026-10-14T13:00:00Z'}});
+    if(p==='/api/receiving-receipt/'+encodeURIComponent(store))return route.fulfill({json:{ok:true,report:report&&report.orderId===u.searchParams.get('orderId')?report:null}});
     if(p==='/api/lookup-received-barcode')return route.fulfill({json:{status:catalogStatus,title:'Extra meal',sku:'EXTRA'}});
     if(p==='/api/submit-receiving-check'){
       const body=route.request().postDataJSON();posts.push(body);
@@ -30,17 +31,17 @@ async function fixture(browser,{failStorage=false,conflict=false,initialUnavaila
       if(first){first=false;return route.abort('failed');} // server saved; acknowledgment lost
       return route.fulfill({json:{ok:true,replayed:true,report}});
     }
-    const file=p==='/receiving-counts.js'?path.join(root,p):path.join(root,'public',p);
+    const file=(p==='/receiving-counts.js'||p==='/receiving-stores.js')?path.join(root,p):path.join(root,'public',p);
     if(p.endsWith('.css')&&fs.existsSync(file))return route.fulfill({contentType:'text/css',body:fs.readFileSync(file,'utf8')});
     if(p.endsWith('.png')&&fs.existsSync(file))return route.fulfill({contentType:'image/png',body:fs.readFileSync(file)});
     if(p.endsWith('.js')&&fs.existsSync(file))return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(file,'utf8')});
     return route.fulfill({status:404,body:''});
   });
-  await page.goto('http://receiving.test/receiving/Holbrook?access=test-only');
+  await page.goto('http://receiving.test/receiving/'+encodeURIComponent(store)+'?access=test-only');
   if(initialUnavailable)await page.locator('#mainContent .error-state').filter({hasText:'Today’s delivery is not yet verified for receiving.'}).waitFor();
   else if(savedReceipt)await page.getByText('Receiving report saved.',{exact:false}).waitFor();
   else await page.locator('#receivedByInput').waitFor();
-  return {page,context,posts,errors,setCatalogStatus(value){catalogStatus=value;},setUnavailable(){expectedStatus=409;},setDelivery(value){currentExpected=value;expectedStatus=200;}};
+  return {page,context,posts,errors,setCatalogStatus(value){catalogStatus=value;},setUnavailable(status=409){expectedStatus=status;},setDelivery(value){currentExpected=value;expectedStatus=200;}};
 }
 async function counts(page){
   await page.locator('#receivedByInput').fill('Receiving Test');
@@ -51,6 +52,63 @@ async function counts(page){
 async function run(engine,name){
   const browser=await engine.launch({headless:true,...(name==='Chromium'&&process.env.HF_CHROMIUM_PATH?{executablePath:process.env.HF_CHROMIUM_PATH}:{})});
   try {
+    for(const failure of [409,503,0]){
+    const offline=await fixture(browser);await counts(offline.page);offline.setUnavailable(failure);
+    await offline.page.reload();await offline.page.locator('#receivedByInput').waitFor({timeout:5000});
+    assert.equal(await offline.page.locator('#receivedByInput').inputValue(),'Receiving Test');
+    assert.equal(await offline.page.locator('[data-manual-key="WRAP"]').textContent(),'0 / 2');
+    assert.equal(await offline.page.locator('#finishBtn').isDisabled(),true,'cached draft cannot submit an unverified delivery');
+    offline.setDelivery(structuredClone(expected));await offline.page.clock.fastForward(31000);
+    await offline.page.waitForFunction(()=>!document.getElementById('finishBtn').disabled);
+    assert.equal(await offline.page.locator('[data-manual-key="WRAP"]').textContent(),'0 / 2');
+    assert.equal(offline.posts.length,0);assert.deepEqual(offline.errors,[]);await offline.context.close();
+    }
+    const tabs=await fixture(browser);await counts(tabs.page);tabs.setUnavailable(503);
+    await tabs.page.reload();await tabs.page.locator('#receivedByInput').waitFor();
+    await tabs.page.evaluate(()=>{
+      const key=Object.keys(localStorage).find(k=>k.startsWith('hf-receiving-draft-v1:'));
+      const draft=JSON.parse(localStorage.getItem(key));draft.scannedCounts.WRAP=7;draft.receivedBy='Other tab';
+      localStorage.setItem(key,JSON.stringify(draft));
+    });
+    tabs.setDelivery(structuredClone(expected));await tabs.page.clock.fastForward(31000);
+    await tabs.page.getByText('This receipt was changed in another tab.',{exact:false}).waitFor();
+    assert.equal(await tabs.page.locator('[data-manual-key="WRAP"]').textContent(),'0 / 2','reconnection cannot overwrite on-screen counts from another tab');
+    assert.equal(await tabs.page.locator('#receivedByInput').inputValue(),'Receiving Test');
+    assert.equal(tabs.posts.length,0);await tabs.context.close();
+    for(const store of ['Hicksville','Ares Philadelphia']){
+      const extra=await fixture(browser,{store});await counts(extra.page);await extra.page.reload();
+      await extra.page.locator('#receivedByInput').waitFor();
+      assert.equal(await extra.page.locator('#receivedByInput').inputValue(),'Receiving Test',store+' saves on refresh');
+      assert.equal(await extra.page.locator('[data-manual-key="WRAP"]').textContent(),'0 / 2');
+      assert.equal(extra.posts.length,0);await extra.context.close();
+    }
+    const stable=await fixture(browser);await stable.page.locator('#receivedByInput').fill('Still typing');
+    await stable.page.locator('#receivedByInput').focus();
+    await stable.page.clock.fastForward(16000);
+    assert.equal(await stable.page.locator('#receivedByInput').evaluate(el=>el===document.activeElement),true,'ETA polling preserves typing focus');
+    assert.equal(await stable.page.evaluate(()=>getComputedStyle(document.documentElement).overscrollBehaviorY),'contain');
+    const gesture=await stable.page.evaluate(()=>{
+      function event(type,ys){const e=new Event(type,{bubbles:true,cancelable:true});Object.defineProperty(e,'touches',{value:ys.map(y=>({clientY:y}))});return e;}
+      window.scrollTo(0,0);document.body.dispatchEvent(event('touchstart',[50]));
+      const pull=document.body.dispatchEvent(event('touchmove',[90]));
+      document.body.dispatchEvent(event('touchstart',[50,60]));
+      const pinch=document.body.dispatchEvent(event('touchmove',[90,100]));
+      document.body.dispatchEvent(event('touchstart',[90]));
+      const normal=document.body.dispatchEvent(event('touchmove',[50]));
+      return {pull,pinch,normal};
+    });
+    assert.deepEqual(gesture,{pull:false,pinch:true,normal:true},'boundary pull is contained; pinch and normal scrolling remain available');
+    await stable.context.close();
+    const large=await fixture(browser,{items:Array.from({length:120},(_,i)=>({sku:'ITEM-'+i,title:'Meal '+i,expectedQty:2,pickedQty:2,status:'picked'}))});
+    assert.ok(await large.page.locator('[data-confirm-key="ITEM-70"]').evaluate(el=>el.getBoundingClientRect().height>=44),'count confirmation is easy to tap on a phone');
+    await large.page.locator('[data-confirm-key="ITEM-70"]').click();
+    const position=await large.page.evaluate(()=>window.scrollY);
+    await large.page.clock.fastForward(16000);
+    assert.equal(await large.page.evaluate(()=>window.scrollY),position,'ETA updates keep position on a large delivery');
+    assert.equal(await large.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'large delivery fits the phone');
+    await large.page.reload();await large.page.locator('[data-confirm-key="ITEM-70"].done').waitFor();
+    assert.equal(large.posts.length,0);assert.deepEqual(large.errors,[]);await large.context.close();
+
     const f=await fixture(browser),{page}=f;
     await page.locator('#deliverySearch').fill('chicken');
     assert.equal(await page.locator('[data-item-search]:visible').count(),1);
@@ -85,12 +143,12 @@ async function run(engine,name){
     await page.locator('#finishBtn').click();await page.locator('#confirmSubmitBtn').click();
     await page.getByText('Connection interrupted or confirmation unavailable.',{exact:false}).waitFor();
     assert.equal(f.posts.length,1);assert.equal(await page.locator('[data-manual-key="WRAP"]').isDisabled(),true);
-    await page.reload();await page.locator('#retrySubmitBtn').waitFor();await page.locator('#retrySubmitBtn').click();
+    f.setUnavailable(503);await page.reload();await page.locator('#retrySubmitBtn').waitFor();await page.locator('#retrySubmitBtn').click();
     await page.getByText('Receiving report saved.',{exact:false}).waitFor();
     assert.equal(f.posts.length,2);assert.deepEqual(f.posts[0],f.posts[1]);
     assert.equal(f.posts[1].scannedCounts.WRAP,0);assert.equal(f.posts[1].extraScans['123456789012'],2);
     await page.clock.fastForward(16000);assert.equal(await page.locator('#finishBtn').count(),0);
-    await page.reload();await page.getByText('Receiving report saved.',{exact:false}).waitFor();
+    f.setDelivery(structuredClone(expected));await page.reload();await page.getByText('Receiving report saved.',{exact:false}).waitFor();
     assert.equal(await page.evaluate(()=>window.HFReceivingProgress.create(localStorage,'Holbrook').list().length),0);
     assert.equal(f.posts.length,2);assert.deepEqual(f.errors,[]);
     const nextDelivery={...structuredClone(expected),orderId:'gid://shopify/Order/101',orderName:'#101',deliveryDate:'2026-10-27'};
@@ -223,7 +281,7 @@ async function run(engine,name){
     assert.equal(collision.posts.length,0);
     assert.deepEqual(collision.errors,[]);
     await collision.context.close();
-    console.log(name+': completed-page rollover, active-draft preservation, waiting-to-ready refresh, item search, hidden unresolved items, strict quantities, blocked text, unverified extras and retry, refresh, zero counts, extra barcodes, lost response, frozen retry, same payload, completed screen, storage failure and conflict passed');
+    console.log(name+': HTTP/network draft recovery, all-store autosave, large-delivery scroll stability, pull containment, typing focus, completed-page rollover, active-draft preservation, waiting-to-ready refresh, item search, hidden unresolved items, strict quantities, blocked text, unverified extras and retry, refresh, zero counts, extra barcodes, lost response, frozen retry, same payload, completed screen, storage failure and conflict passed');
   } finally {await browser.close();}
 }
 (async()=>{await run(chromium,'Chromium');if(!process.env.HF_CHROMIUM_ONLY)await run(webkit,'WebKit');})().catch(e=>{console.error(e);process.exitCode=1;});

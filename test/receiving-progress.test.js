@@ -27,10 +27,11 @@ test('storage failures are explicit and completed drafts do not appear as unfini
   assert.throws(()=>progress.create(broken,'Holbrook').save(draft()),/quota/);
   const good=progress.create(storage(),'Holbrook');good.save({...draft(),completedReportId:'receipt-1'});assert.equal(good.list().length,0);
 });
-test('enabled for exactly the 14 POS stores and picking changes invalidate confirmations',()=>{
+test('every configured receiving store has draft protection and picking changes invalidate confirmations',()=>{
   const {POS_STORES}=require('../reconciliation-status');assert.equal(POS_STORES.size,14);
   for(const store of POS_STORES)assert.equal(progress.enabled(store),true);
-  for(const store of ['Ares Philadelphia','Hicksville','Ozone Park'])assert.equal(progress.enabled(store),false);
+  for(const store of require('../receiving-stores').ALL_STORES)assert.equal(progress.enabled(store),true);
+  assert.equal(progress.enabled('Unknown Store'),false);
   const a=draft().expected,b=JSON.parse(JSON.stringify(a));b.items[0].pickedQty=1;assert.notEqual(progress.signature(a),progress.signature(b));
 });
 

@@ -163,28 +163,8 @@ app.get("/api/admin-session", (req, res) => {
 const readRouteBoard = createRouteBoardReadCache(routeBoardFetch);
 
 // Pulled directly from Route Board's real local store list, so this
-// never drifts out of sync with the actual stops. If a store shouldn't
-// get a QR code, just remove it here.
-const STORES = [
-  "Lindenhurst", "Lynbrook", "Island Park", "Bellmore", "Islip",
-  "Farmingdale", "Deer Park", "Woodbury", "Huntington", "Ozone Park",
-  "Hicksville", "Total Nutrition Syosset", "Selden", "Miller Place", "Lake Grove", "Holbrook", "Ronkonkoma",
-];
-
-// The B2B / out-of-state customer list — same idea as STORES above,
-// just for the accounts on Route Board's Out of State board instead
-// of the local daily routes. The receiving-check flow underneath
-// (picked-summary, scanning, reports) already works identically for
-// these — it was never actually local-store-specific — this list is
-// the only real gap that kept them from getting their own QR codes.
-const OUT_OF_STATE_STORES = [
-  "Harrison", "Brookfield", "Fishkill", "Carmel", "Yorktown", "Nourish'd", "Rochelle",
-  "PWRBLD Philadelphia", "Ares Philadelphia", "Ares Hamilton",
-  "Wyomissing", "Bethlehem", "Meriden", "Orange", "Shelton", "Fairfield",
-  "New Castle", "Ares Sewell", "King of Gains", "Ares Mt Laurel",
-  "PWRBLD KOP", "Powerhouse East Norriton", "PWRBLD Warrington",
-];
-const ALL_STORES = STORES.concat(OUT_OF_STATE_STORES);
+// used for both QR access and browser draft protection.
+const {STORES, OUT_OF_STATE_STORES, ALL_STORES} = require('./receiving-stores');
 
 // Railway containers are replaced on deploy. Keep the receiving audit trail
 // on the mounted volume when present, with a local-file fallback for tests.
@@ -343,7 +323,6 @@ app.post("/api/lookup-received-barcode", requireStoreAccess, async (req, res) =>
 
 // Read-only recovery after a reload or a lost response. Never queues inventory.
 app.get('/api/receiving-receipt/:store', requireStoreAccess, (req, res) => {
-  if (!POS_STORES.has(req.params.store)) return res.status(404).json({error:'Not available'});
   res.set('Cache-Control', 'private, no-store');
   try {
     const ids = orderIds(req.query.orderId);
@@ -362,8 +341,7 @@ app.post("/api/submit-receiving-check", requireStoreAccess, async (req, res) => 
     if (/^(Isolated browser check|Local browser check(?: — not submitted)?|Local UI verification)$/i.test(String(req.body?.receivedBy||'').trim())) {
       return res.status(400).json({notSaved:true,code:'diagnostic_submission_blocked',error:'Diagnostic checks cannot create a store receiving receipt.'});
     }
-    if (POS_STORES.has(req.body.store)) return await withSubmissionLock(req.body.store, () => submitReceipt(req, res));
-    return await submitReceipt(req, res);
+    return await withSubmissionLock(req.body.store, () => submitReceipt(req, res));
   } catch (e) {
     console.error('[receiving-submit]', e.message);
     // The client retains the immutable submission and safely checks/retries it.
@@ -377,16 +355,16 @@ async function submitReceipt(req, res) {
     return res.status(400).json({ error: "store, expectedItems, and scannedCounts are required" });
   }
   let identity, delivery;
+  try { identity = submissionIdentity(req.body); }
+  catch (e) { return res.status(400).json({error:e.message,notSaved:true}); }
+  const previous = findSubmission(loadReports(), store, identity);
+  if (previous) {
+    if (previous.conflict) return res.status(409).json({code:'receipt_conflict',
+      error:'A receipt already exists with different or overlapping counts. Your draft is preserved. Contact logistics; no additional inventory correction was started.',
+      reportId:previous.report?.id});
+    return res.json({ok:true,replayed:true,report:{...previous.report,inventoryReconciliation:reconciliationStatus(previous.report)}});
+  }
   if (POS_STORES.has(store)) {
-    try { identity = submissionIdentity(req.body); }
-    catch (e) { return res.status(400).json({error:e.message,notSaved:true}); }
-    const previous = findSubmission(loadReports(), store, identity);
-    if (previous) {
-      if (previous.conflict) return res.status(409).json({code:'receipt_conflict',
-        error:'A receipt already exists with different or overlapping counts. Your draft is preserved. Contact logistics; no additional inventory correction was started.',
-        reportId:previous.report?.id});
-      return res.json({ok:true,replayed:true,report:{...previous.report,inventoryReconciliation:reconciliationStatus(previous.report)}});
-    }
     try {
       const upstream = await routeBoardFetch(`${ROUTE_BOARD_URL}/api/picked-summary/${encodeURIComponent(store)}`, {
         headers:receivingShipmentHeaders,signal:AbortSignal.timeout(10000)
@@ -793,6 +771,7 @@ app.get("/receiving.html", (req, res) => res.status(404).send("Not found"));
 
 require('./facts-report-export').registerFactsReportExport(app, {readReports:loadReports,verifyToken:verifyLogisticsToken});
 app.get("/receiving-counts.js", (_req, res) => res.sendFile(path.join(__dirname, "receiving-counts.js")));
+app.get("/receiving-stores.js", (_req, res) => res.sendFile(path.join(__dirname, "receiving-stores.js")));
 app.use(express.static(path.join(__dirname, "public")));
 
 const receivingWorker=createReconciliationWorker({
@@ -818,7 +797,8 @@ app.get('/api/receiving-automation-health',(_req,res)=>res.json({version:AUTOMAT
   foodShipmentStores:POS_STORES.size,
   foodShipmentReady:foodShipmentPilotArmed && !!HF_LOGISTICS_HANDOFF_SECRET && process.env.RECEIVING_AUTOMATION_ENABLED!=='false' &&
     (!process.env.RAILWAY_ENVIRONMENT_ID || fs.existsSync('/data')),
-  receivingProgress:'draft-retry-2026-10-14-v1',idempotentSubmission:true,
+  receivingProgress:'draft-recovery-2026-12-30-v2',receivingDraftStores:ALL_STORES.length,
+  pullToRefreshProtection:true,idempotentSubmission:true,
   structuredReceipts:'verified-delivery-2026-10-17-v1',deliveryItemSearch:true,currentDeliveryRefresh:"2026-10-27-v1"}));
 receivingWorker.start();
 

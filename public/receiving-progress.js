@@ -1,11 +1,11 @@
 (function(root, factory){
-  if(typeof module === 'object' && module.exports) module.exports = factory(require('../receiving-counts'));
-  else root.HFReceivingProgress = factory(root.HFReceivingCounts);
-})(typeof window === 'undefined' ? globalThis : window, function(counts){
+  if(typeof module === 'object' && module.exports) module.exports = factory(require('../receiving-counts'),require('../receiving-stores'));
+  else root.HFReceivingProgress = factory(root.HFReceivingCounts,root.HFReceivingStores);
+})(typeof window === 'undefined' ? globalThis : window, function(counts,storeConfig){
   'use strict';
-  if(!counts)return null;
+  if(!counts||!storeConfig)return null;
   var countKeys=counts.countKeys,legacyKey=counts.legacyKey;
-  var stores = ['Bellmore','Deer Park','Islip','Farmingdale','Holbrook','Huntington','Island Park','Lake Grove','Lindenhurst','Lynbrook','Miller Place','Ronkonkoma','Selden','Woodbury'];
+  var stores = storeConfig.ALL_STORES;
   function canonical(value){ return String(value || '').split(',').map(function(s){return s.trim();}).sort().join(','); }
   function key(store, order){ return 'hf-receiving-draft-v1:' + encodeURIComponent(store) + ':' + encodeURIComponent(canonical(order)); }
   function migrateSharedCounts(draft){
