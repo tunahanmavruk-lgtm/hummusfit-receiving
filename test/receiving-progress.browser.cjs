@@ -63,6 +63,18 @@ async function run(engine,name){
     assert.equal(await offline.page.locator('[data-manual-key="WRAP"]').textContent(),'0 / 2');
     assert.equal(offline.posts.length,0);assert.deepEqual(offline.errors,[]);await offline.context.close();
     }
+    const tabs=await fixture(browser);await counts(tabs.page);tabs.setUnavailable(503);
+    await tabs.page.reload();await tabs.page.locator('#receivedByInput').waitFor();
+    await tabs.page.evaluate(()=>{
+      const key=Object.keys(localStorage).find(k=>k.startsWith('hf-receiving-draft-v1:'));
+      const draft=JSON.parse(localStorage.getItem(key));draft.scannedCounts.WRAP=7;draft.receivedBy='Other tab';
+      localStorage.setItem(key,JSON.stringify(draft));
+    });
+    tabs.setDelivery(structuredClone(expected));await tabs.page.clock.fastForward(31000);
+    await tabs.page.getByText('This receipt was changed in another tab.',{exact:false}).waitFor();
+    assert.equal(await tabs.page.locator('[data-manual-key="WRAP"]').textContent(),'0 / 2','reconnection cannot overwrite on-screen counts from another tab');
+    assert.equal(await tabs.page.locator('#receivedByInput').inputValue(),'Receiving Test');
+    assert.equal(tabs.posts.length,0);await tabs.context.close();
     for(const store of ['Hicksville','Ares Philadelphia']){
       const extra=await fixture(browser,{store});await counts(extra.page);await extra.page.reload();
       await extra.page.locator('#receivedByInput').waitFor();

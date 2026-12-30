@@ -498,6 +498,7 @@
     var retry=document.getElementById('retrySubmitBtn'); if(retry) retry.onclick=sendPendingReceipt;
     var save=document.getElementById('saveDraftBtn'); if(save) save.onclick=function(){lastDraftState='';saveProgress();render();};
     var resume=document.getElementById('resumeDraftBtn'); if(resume) resume.onclick=function(){
+      if(!saveProgress()){render();return;}
       var draft=draftStore.read(otherDrafts[0].expected.orderId); if(!draft) return;
       expected=draft.expected;restoreDraft(draft);otherDrafts=[];lastDraftState='';deliveryUnavailable=true;
       document.getElementById('dateOrderRow').textContent='Resuming saved delivery '+(expected.orderName || '');
@@ -650,6 +651,8 @@
   }
 
   function restoreSavedDraft(){
+    // A failed recheck must keep any newer in-memory edits on screen.
+    if(expected){deliveryUnavailable=true;confirmFinish=false;render();return true;}
     if(!draftStore)return false;
     try {
       var drafts=draftStore.list();if(!drafts.length)return false;
@@ -686,6 +689,9 @@
           main.innerHTML = '<div class="error-state">' + escapeHtml(result.data.error || 'No delivery found for this store yet today.') + detail + '</div>';
           return;
         }
+        // Recheck storage after the network await before restoring anything.
+        // Another tab may have changed the receipt while staff kept counting.
+        if(expected){lastDraftState='';if(!saveProgress()){render();return;}}
         expected = result.data;deliveryUnavailable=false;
         initializeProgress();
         dateRow.innerHTML='<span class="info-chip">'+escapeHtml(deliveryHeading(expected))+'</span>';
