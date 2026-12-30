@@ -37,7 +37,7 @@
       if(prior.sku!==item.sku)return {reviewRequired:true};
       var hasCount=Object.prototype.hasOwnProperty.call(result.scannedCounts||{},id),count=hasCount?result.scannedCounts[id]:0;
       if(!Number.isSafeInteger(count)||count<0||count>100000||(item.status==='missing'&&count>0))return {reviewRequired:true};
-      if(prior.expectedQty!==item.expectedQty||prior.pickedQty!==item.pickedQty||prior.title!==item.title||
+      if(prior.expectedQty!==item.expectedQty||prior.pickedQty!==item.pickedQty||prior.status!==item.status||prior.title!==item.title||
           draft.expected.foodShipmentKey!==current.foodShipmentKey||!hasCount){result.resolvedKeys[id]=false;changed.push(id);}
     }
     result.expected=JSON.parse(JSON.stringify(current));return {draft:result,changedKeys:changed,reviewRequired:false};

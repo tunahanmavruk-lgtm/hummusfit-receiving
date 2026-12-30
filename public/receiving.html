@@ -598,8 +598,27 @@
             }
             var hasCounts=Object.keys(scannedCounts).length||Object.keys(resolvedKeys).length||Object.keys(extraScans).length||Object.keys(extraDetails).length||receivedByValue.trim()||draftMismatch||receiptConflict;
             if(hasCounts){
+              var original,rebased;
+              try { original=draftStore.read(expected.orderId);rebased=progress.rebase(original,result.data); }
+              catch(e) { rebased={reviewRequired:true};draftProblem=e.message||'Delivery rows could not be verified.'; }
+              if(!draftMismatch&&!receiptConflict&&!rebased.reviewRequired){
+                try {
+                  draftStore.archive(original);
+                  restoreDraft(rebased.draft);
+                  expected=rebased.draft.expected;
+                  lastDraftState='';
+                  confirmFinish=false;closeScanner();
+                  submissionError=rebased.changedKeys.length
+                    ? 'Delivery details updated. Your counts are saved; recheck the '+rebased.changedKeys.length+' changed item'+(rebased.changedKeys.length===1?'':'s')+' before finishing.'
+                    : 'Delivery details updated. Your saved counts are ready to review.';
+                  notice.textContent=submissionError;
+                  saveProgress();render();return;
+                } catch(e) {
+                  draftProblem=e.message||'Previous receiving counts could not be preserved.';
+                }
+              }
               confirmFinish=false;closeScanner();draftMismatch=true;
-              submissionError='The delivery contents changed. Your original counts are preserved. Contact logistics to review the updated items before submitting.';
+              submissionError=draftProblem||'The delivery contents changed. Your original counts are preserved. Contact logistics to review added or removed items before submitting.';
               notice.textContent=submissionError;render();return;
             }
             // Only an untouched form can adopt added/removed items automatically.
@@ -932,7 +951,13 @@
     if(blockedExtras.length){
       html += '<div class="progress-notice warning">An extra item needs verification, has a duplicate product code, or belongs on an existing order line. Scan its exact barcode/SKU again, or ask logistics to identify it. For an item already on this delivery, enter its total on the order line and remove the duplicate extra. Keep all physical discrepancies recorded before submitting.</div>';
     }
-    if(expected.shopifyReviewPending){
+    if(draftMismatch || receiptConflict || draftProblem){
+      html += '<button class="finish-btn pending" id="finishBtn" disabled>'
+        + (receiptConflict?'Receipt needs logistics review':draftMismatch?'Delivery changed — counts saved for review':'Progress could not be saved')
+        + '</button>';
+    } else if(pendingSubmission){
+      html += '<button class="finish-btn pending" id="finishBtn" disabled>Receipt saved — use Retry / confirm above</button>';
+    } else if(expected.shopifyReviewPending){
       html+='<button class="finish-btn pending" id="finishBtn" disabled>Draft only — waiting for logistics review</button>';
     } else if(pendingLookupCount || blockedExtras.length){
       html += '<button class="finish-btn pending" id="finishBtn" disabled>'+(pendingLookupCount?'Checking product codes…':'Verify wrong / extra items before finishing')+'</button>';
