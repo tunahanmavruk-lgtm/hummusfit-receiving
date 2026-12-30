@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#245b57">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -15,7 +15,8 @@
 <script src="/receiving-policy.js"></script>
 <script src="/receiving-barcode.js?v=20261211-1"></script>
 <script src="/receiving-counts.js?v=20261211-1"></script>
-<script src="/receiving-progress.js?v=20261211-1"></script>
+<script src="/receiving-stores.js?v=20261230-1"></script>
+<script src="/receiving-progress.js?v=20261230-1"></script>
 <style>
   :root{
     --bg:#FFFFFF;
@@ -38,7 +39,7 @@
     --shadow-lg: 0 10px 30px rgba(24,43,58,0.14), 0 4px 10px rgba(24,43,58,0.08);
   }
   *{box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent;}
-  html,body{background:var(--bg); color:var(--navy); font-family:'Inter',sans-serif; min-height:100%;}
+  html,body{background:var(--bg); color:var(--navy); font-family:'Inter',sans-serif; min-height:100%; overscroll-behavior-y:contain;}
   header{
     padding: max(18px, env(safe-area-inset-top)) 5vw 16px;
     border-bottom: 1px solid var(--line);
@@ -68,7 +69,7 @@
     margin-bottom:16px;
   }
   .picker-avatar{
-    width:26px; height:26px; border-radius:50%; object-fit:cover;
+    width:44px; height:44px; border-radius:50%; object-fit:cover;
     border:1.5px solid var(--line); flex-shrink:0;
   }
   .picker-avatar.placeholder{
@@ -122,7 +123,7 @@
   }
   .received-by-field input{
     width:100%; border:1.5px solid var(--line); background:var(--card-2); color:var(--navy);
-    font-family:'Poppins',sans-serif; font-weight:600; font-size:15px;
+    font-family:'Poppins',sans-serif; font-weight:600; font-size:16px;
     padding:10px 12px; border-radius:10px; outline:none;
   }
   .received-by-field input:focus{ border-color:var(--teal); }
@@ -169,6 +170,7 @@
     box-shadow: var(--shadow-sm);
     transition: transform 0.12s ease, box-shadow 0.12s ease;
   }
+  button.item-count,.zero-received-btn{min-height:44px;}
   .item-count:active{ transform: scale(0.94); box-shadow:none; }
   .item-count.complete{ background:var(--good-tint); color:var(--good); box-shadow: var(--shadow-sm), 0 0 0 1px rgba(43,191,170,0.25); }
   .item-count.scanning{ background:var(--orange-tint); color:var(--orange); box-shadow: var(--shadow-sm), 0 0 0 1px rgba(232,97,44,0.25); }
@@ -188,7 +190,7 @@
      way it does on every other row. */
   .item-row.unresolved{ box-shadow: inset 3px 0 0 var(--orange); background: var(--card-2); }
   .confirm-btn{
-    width:34px; height:34px; border-radius:50%; border:1.5px solid var(--line);
+    width:44px; height:44px; border-radius:50%; border:1.5px solid var(--line);
     background:var(--card); color:var(--dim); font-size:15px; flex-shrink:0; cursor:pointer;
     display:flex; align-items:center; justify-content:center; padding:0;
     box-shadow: var(--shadow-sm);
@@ -411,7 +413,7 @@
   var confirmFinish = false, draftMismatch = false, otherDrafts = [];
   var pendingLookupCount = 0;
   var deliverySearch = '';
-  var deliveryRefreshInFlight=false,expectedLoadPending=false;
+  var deliveryRefreshInFlight=false,expectedLoadPending=false,deliveryUnavailable=false;
   if(progressEnabled){
     try { draftStore = progress.create(window.localStorage, storeName); }
     catch(e){ draftProblem = 'Browser storage is unavailable. Keep this page open and enable browser storage before finishing.'; }
@@ -481,7 +483,7 @@
   }
   function progressHtml(){
     if(!progressEnabled) return '';
-    var warning=draftProblem || submissionError;
+    var warning=draftProblem || submissionError || (deliveryUnavailable?'Saved draft only. Current delivery verification is unavailable. Counts stay saved on this device; finishing will unlock when the delivery is verified.':'');
     var html='<div class="progress-notice'+(warning?' warning':'')+'" role="status" aria-live="polite">'
       + escapeHtml(warning || (pendingSubmission ? 'Your confirmed counts are saved. Retry sends the same receipt, not another inventory correction.' :
         (draftRestored?'Saved progress restored. ':'')+'Progress is saved automatically on this device. A draft is not a submitted report.'))+'</div>';
@@ -497,7 +499,7 @@
     var save=document.getElementById('saveDraftBtn'); if(save) save.onclick=function(){lastDraftState='';saveProgress();render();};
     var resume=document.getElementById('resumeDraftBtn'); if(resume) resume.onclick=function(){
       var draft=draftStore.read(otherDrafts[0].expected.orderId); if(!draft) return;
-      expected=draft.expected;restoreDraft(draft);otherDrafts=[];lastDraftState='';
+      expected=draft.expected;restoreDraft(draft);otherDrafts=[];lastDraftState='';deliveryUnavailable=true;
       document.getElementById('dateOrderRow').textContent='Resuming saved delivery '+(expected.orderName || '');
       render();
     };
@@ -572,6 +574,7 @@
       .then(function(result){
         var notice=document.getElementById('deliveryUpdate');
         if(!result.ok){
+          if(expected&&!finishedReport&&!deliveryUnavailable){deliveryUnavailable=true;confirmFinish=false;render();}
           if(result.data.code==='current_delivery_unavailable'){
             notice.hidden=false;notice.textContent=result.data.error;
             if(finishedReport)document.getElementById('mainContent').hidden=true;
@@ -582,6 +585,7 @@
         // A scan or submission may have started while the request was in flight.
         if(submissionInFlight||pendingLookupCount)return;
         if(expected&&progress.canonical(expected.orderId)===progress.canonical(result.data.orderId)){
+          if(deliveryUnavailable){if(saveProgress())loadExpected();return;}
           if(progressEnabled&&progress.signature(expected)!==progress.signature(result.data)){
             notice.hidden=false;document.getElementById('mainContent').hidden=false;
             if(finishedReport||completedReportId){
@@ -639,10 +643,26 @@
         notice.hidden=false;notice.textContent='A new delivery '+(result.data.orderName||'')+' is ready. Your current draft stays saved on this device. ';
         var button=document.createElement('button');button.type='button';button.textContent='Open current delivery';
         button.onclick=function(){if(saveProgress())openFreshReceiving();};notice.appendChild(button);
-      }).catch(function(){/* Keep saved counts and retry on the next check. */})
+      }).catch(function(){
+        if(expected&&!finishedReport&&!deliveryUnavailable){deliveryUnavailable=true;confirmFinish=false;render();}
+      })
       .finally(function(){deliveryRefreshInFlight=false;});
   }
 
+  function restoreSavedDraft(){
+    if(!draftStore)return false;
+    try {
+      var drafts=draftStore.list();if(!drafts.length)return false;
+      expected=drafts[0].expected;deliveryUnavailable=true;confirmFinish=false;
+      initializeProgress();
+      document.getElementById('dateOrderRow').textContent='Saved delivery '+(expected.orderName||'')+' — waiting for verification';
+      render();return true;
+    }catch(e){draftProblem=e.message;return false;}
+  }
+  function updateEtaCard(){
+    var card=document.getElementById('etaContainer');
+    if(card&&!finishedReport)card.innerHTML=etaCardHtml();
+  }
   function loadExpected(){
     expectedLoadPending=true;
     // Kick off in parallel — the ETA lookup goes straight to Route Board
@@ -658,6 +678,7 @@
         dateRow.innerHTML = '';
 
         if(!result.ok){
+          if(restoreSavedDraft())return;
           var detail = '';
           if(result.data.rawResponseStart){
             detail = '<div class="error-detail">Route Board sent back: ' + escapeHtml(result.data.rawResponseStart) + '</div>';
@@ -665,7 +686,7 @@
           main.innerHTML = '<div class="error-state">' + escapeHtml(result.data.error || 'No delivery found for this store yet today.') + detail + '</div>';
           return;
         }
-        expected = result.data;
+        expected = result.data;deliveryUnavailable=false;
         initializeProgress();
         dateRow.innerHTML='<span class="info-chip">'+escapeHtml(deliveryHeading(expected))+'</span>';
         dateRow.innerHTML += '<span class="info-chip order">Order' + (expected.orderName && expected.orderName.indexOf(',') !== -1 ? 's' : '') + ': ' + escapeHtml(expected.orderName || '—') + '</span>';
@@ -687,26 +708,22 @@
         etaPromise.then(function(eta){
           if(finishedReport) return;
           etaInfo = eta;
-          render();
+          updateEtaCard();
           if(!etaRefreshTimer){
             etaRefreshTimer = setInterval(function(){
               if(etaRefreshPending) return;
               etaRefreshPending = true;
               fetchEta().then(function(nextEta){
                 etaInfo = nextEta;
-                if(expected) render();
+                if(expected) updateEtaCard();
               }).finally(function(){ etaRefreshPending = false; });
             }, 15000);
           }
         });
       })
       .catch(function(err){
-        var drafts=[];
-        try { if(draftStore) drafts=draftStore.list(); } catch(e){}
-        if(drafts.length){
-          expected=drafts[0].expected;draftStore.read(expected.orderId);restoreDraft(drafts[0]);
-          submissionError='Connection unavailable. Showing your saved draft for '+(expected.orderName || '')+'. Keep it on this device and retry when connected.';
-          render();
+        if(restoreSavedDraft()){
+          // Keep the saved physical counts visible during HTTP and network failures.
         } else {
           document.getElementById('mainContent').innerHTML = '<div class="error-state">Could not reach the server: ' + escapeHtml(err.message) + '. Reload to try again.</div>';
         }
@@ -868,9 +885,9 @@
     if(finishedReport) return; // ETA polling must never reopen a submitted form.
     saveProgress();
     var main = document.getElementById('mainContent');
-    var active=document.activeElement,searchFocused=active && active.id==='deliverySearch';
-    var searchSelection=searchFocused?active.selectionStart:null;
-    var html = progressHtml()+etaCardHtml();
+    var active=document.activeElement,focusId=active&&/^(deliverySearch|receivedByInput)$/.test(active.id)?active.id:null;
+    var selection=focusId?[active.selectionStart,active.selectionEnd]:null,scrollX=window.scrollX,scrollY=window.scrollY;
+    var html = progressHtml()+'<div id="etaContainer">'+etaCardHtml()+'</div>';
     if(expected.shopifyReviewPending)html+='<div class="progress-notice warning">Shopify logistics review pending. You can count items and save this draft on this device. Final submission and inventory posting remain locked until logistics verifies the shipment.</div>';
     html += '<fieldset class="receipt-editor" '+(progressEnabled && (pendingSubmission || draftMismatch || receiptConflict)?'disabled':'')+'>';
     html += '<div class="picked-by-note">' + pickerAvatar(expected.pickedBy) + '<span>Picked by ' + escapeHtml(expected.pickedBy || 'Unknown') + '</span></div>';
@@ -929,8 +946,8 @@
       html += '<div class="item-row' + (resolved ? '' : ' unresolved') + '"'+itemSearchAttribute(item)+'>'
         + thumb
         + '<span class="item-title">' + escapeHtml(item.title) + '</span>'
-        + '<button class="item-count ' + cls + '" data-manual-key="' + escapeHtml(key) + '" data-manual-title="' + escapeHtml(item.title) + '">' + scanned + ' / ' + expectedQty + '</button>'
-        + '<button class="confirm-btn' + (resolved && !zeroReceived ? ' done' : '') + '" data-confirm-key="' + escapeHtml(key) + '" data-confirm-qty="' + expectedQty + '" title="Mark the full picked quantity as received">' + (resolved && !zeroReceived ? '✓' : '☐') + '</button>'
+        + '<button class="item-count ' + cls + '" aria-label="Set received count for ' + escapeHtml(item.title) + '" data-manual-key="' + escapeHtml(key) + '" data-manual-title="' + escapeHtml(item.title) + '">' + scanned + ' / ' + expectedQty + '</button>'
+        + '<button class="confirm-btn' + (resolved && !zeroReceived ? ' done' : '') + '" aria-label="Confirm received quantity for ' + escapeHtml(item.title) + '" data-confirm-key="' + escapeHtml(key) + '" data-confirm-qty="' + expectedQty + '" title="Mark the full picked quantity as received">' + (resolved && !zeroReceived ? '✓' : '☐') + '</button>'
         + ((!resolved || zeroReceived) && expectedQty > 0
           ? '<button type="button" class="zero-received-btn' + (zeroReceived ? ' done' : '') + '" data-zero-key="' + escapeHtml(key) + '" data-zero-title="' + escapeHtml(item.title) + '">' + (zeroReceived ? '✓ Didn’t come — 0 received' : 'Didn’t come — mark 0 received') + '</button>'
           : '')
@@ -951,7 +968,9 @@
     if(blockedExtras.length){
       html += '<div class="progress-notice warning">An extra item needs verification, has a duplicate product code, or belongs on an existing order line. Scan its exact barcode/SKU again, or ask logistics to identify it. For an item already on this delivery, enter its total on the order line and remove the duplicate extra. Keep all physical discrepancies recorded before submitting.</div>';
     }
-    if(draftMismatch || receiptConflict || draftProblem){
+    if(deliveryUnavailable){
+      html+='<button class="finish-btn pending" id="finishBtn" disabled>Draft saved — waiting for delivery verification</button>';
+    } else if(draftMismatch || receiptConflict || draftProblem){
       html += '<button class="finish-btn pending" id="finishBtn" disabled>'
         + (receiptConflict?'Receipt needs logistics review':draftMismatch?'Delivery changed — counts saved for review':'Progress could not be saved')
         + '</button>';
@@ -967,7 +986,7 @@
       html += '<button class="finish-btn" id="finishBtn">✓ Finish Receiving Check</button>';
     }
     html += '</fieldset>';
-    if(progressEnabled && confirmFinish && !pendingSubmission && !expected.shopifyReviewPending){
+    if(progressEnabled && confirmFinish && !pendingSubmission && !expected.shopifyReviewPending && !deliveryUnavailable){
       html+='<div class="progress-notice warning">Confirm these are the actual counts received, including zeros and wrong/extra items. This submits the report and starts verification.</div><button class="confirm-submit" id="confirmSubmitBtn" type="button">Confirm and submit receiving report</button><button id="cancelSubmitBtn" type="button">Keep checking</button>';
     }
     main.innerHTML = html;
@@ -975,7 +994,8 @@
     var searchInput=document.getElementById('deliverySearch');
     searchInput.addEventListener('input',function(){deliverySearch=this.value;applyDeliverySearch();});
     document.getElementById('clearDeliverySearch').onclick=function(){deliverySearch='';searchInput.value='';applyDeliverySearch();searchInput.focus();};
-    if(searchFocused){searchInput.focus();try{searchInput.setSelectionRange(searchSelection,searchSelection);}catch(e){}}
+    if(focusId){var focused=document.getElementById(focusId);if(focused){focused.focus({preventScroll:true});try{focused.setSelectionRange(selection[0],selection[1]);}catch(e){}}}
+    window.scrollTo(scrollX,scrollY);
     document.querySelectorAll('[data-retry-extra]').forEach(function(btn){btn.onclick=function(){retryExtraLookup(btn.getAttribute('data-retry-extra'));};});
     bindProgressButtons();
     var confirmButton=document.getElementById('confirmSubmitBtn'); if(confirmButton) confirmButton.onclick=prepareSubmission;
@@ -1301,6 +1321,7 @@
   }
 
   function finishCheck(){
+    if(deliveryUnavailable)return;
     if(submissionInFlight || expected?.shopifyReviewPending) return;
     if(progressEnabled && (pendingSubmission || finishedReport || receiptConflict || draftMismatch)) return;
     if(progressEnabled && blockedExtraCodes().length){submissionError='Verify every wrong/extra product code before submitting. Your draft is saved.';render();return;}
@@ -1366,6 +1387,7 @@
   }
 
   function prepareSubmission(){
+    if(deliveryUnavailable)return;
     if(expected?.shopifyReviewPending)return;
     if(pendingSubmission || submissionInFlight || finishedReport || receiptConflict || draftMismatch) return;
     if(progressEnabled && blockedExtraCodes().length){submissionError='Verify every wrong/extra product code before submitting. Your draft is saved.';render();return;}
@@ -1415,13 +1437,23 @@
     });
   }
 
+  var touchStartY=null;
+  document.addEventListener('touchstart',function(e){touchStartY=e.touches.length===1?e.touches[0].clientY:null;},{passive:true});
+  document.addEventListener('touchmove',function(e){
+    if(touchStartY===null||e.touches.length!==1||window.scrollY>0||e.touches[0].clientY<=touchStartY)return;
+    for(var el=e.target;el&&el!==document.body;el=el.parentElement){
+      if(el.scrollHeight>el.clientHeight&&/auto|scroll/.test(getComputedStyle(el).overflowY)&&el.scrollTop>0)return;
+    }
+    if(e.cancelable)e.preventDefault();
+  },{passive:false});
+
   window.addEventListener('pagehide',function(){saveProgress();});
 
   loadExpected();
   setInterval(refreshCurrentDelivery,30000);
   window.addEventListener('pageshow',refreshCurrentDelivery);
   window.addEventListener('focus',refreshCurrentDelivery);
-  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')refreshCurrentDelivery();});
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')refreshCurrentDelivery();else saveProgress();});
 })();
 </script>
 

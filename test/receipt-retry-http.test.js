@@ -1,7 +1,8 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {POS_STORES}=require('../reconciliation-status');
-test('all 14 stores: restart/lost response/parallel requests reuse one receipt, scoped auth, conflicts never overwrite it',async t=>{
+const {ALL_STORES}=require('../receiving-stores');
+test('all 40 stores: restart/lost response/parallel requests reuse one receipt, scoped auth, conflicts never overwrite it',async t=>{
   if(fs.existsSync('/data'))return t.skip('Local isolated test only');
   const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'hf-receipt-retry-'));
   t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
@@ -11,7 +12,7 @@ test('all 14 stores: restart/lost response/parallel requests reuse one receipt, 
   const socket=http.createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const port=socket.address().port;await new Promise(r=>socket.close(r));
   let reads=0;
   const mock=http.createServer((req,res)=>{
-    const store=decodeURIComponent(req.url.split('/').pop()),idx=[...POS_STORES].indexOf(store);
+    const store=decodeURIComponent(req.url.split('/').pop()),idx=ALL_STORES.indexOf(store);
     reads++;res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify({orderId:'gid://shopify/Order/'+(idx+1),orderName:'#'+(idx+1),pickedBy:'Test',items:[{sku:'WRAP',title:'Food',expectedQty:2,pickedQty:2}]}));
   });
@@ -31,7 +32,7 @@ test('all 14 stores: restart/lost response/parallel requests reuse one receipt, 
   const firstEntry=new URL(freshA.headers.get('location'),base),secondEntry=new URL(freshB.headers.get('location'),base);
   assert.equal(firstEntry.pathname,'/receiving/Holbrook');assert.equal(firstEntry.searchParams.get('access'),token('Holbrook'));
   assert.notEqual(firstEntry.searchParams.get('visit'),secondEntry.searchParams.get('visit'));
-  for (const store of POS_STORES) {
+  for (const store of ALL_STORES) {
     const originalQR = '/receiving/'+encodeURIComponent(store);
     const first = await fetch(base+originalQR,{redirect:'manual'});
     const again = await fetch(base+originalQR,{redirect:'manual'});
@@ -51,7 +52,7 @@ test('all 14 stores: restart/lost response/parallel requests reuse one receipt, 
     entry.searchParams.set('access',token('Unknown Store'));
     assert.equal((await fetch(entry,{redirect:'manual'})).status,403,'entry renewal cannot cross store scope');
   }
-  const bodies=[...POS_STORES].map((store,i)=>({store,access:token(store),submissionId:crypto.randomUUID(),orderId:'gid://shopify/Order/'+(i+1),orderName:'#'+(i+1),receivedBy:'Test',expectedItems:[{sku:'WRAP',title:'Food',expectedQty:2,pickedQty:2}],scannedCounts:{WRAP:0}}));
+  const bodies=ALL_STORES.map((store,i)=>({store,access:token(store),submissionId:crypto.randomUUID(),orderId:'gid://shopify/Order/'+(i+1),orderName:'#'+(i+1),receivedBy:'Test',expectedItems:[{sku:'WRAP',title:'Food',expectedQty:2,pickedQty:2}],scannedCounts:{WRAP:0}}));
   const first=await Promise.all(bodies.map(async body=>{const r=await post(body);assert.equal(r.status,200);return r.json();}));
   await stop();await start();
   for(let i=0;i<bodies.length;i++){
@@ -66,5 +67,5 @@ test('all 14 stores: restart/lost response/parallel requests reuse one receipt, 
   assert.equal((await post({...b,access:token(bodies[1].store)})).status,403);
   assert.equal(reads,14,'replays and conflicts do not revalidate or requeue the order');
   const stored=JSON.parse(fs.readFileSync(path.join(tmp,'reports.json')));
-  assert.equal(stored.length,14);assert.ok(stored.every(r=>r.items[0].actuallyReceived===0));
+  assert.equal(stored.length,ALL_STORES.length);assert.ok(stored.every(r=>r.items[0].actuallyReceived===0));
 });
