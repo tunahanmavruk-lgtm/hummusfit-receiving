@@ -17,7 +17,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
       - run: node test/finish-all-stores.browser.cjs
       - run: node test/receiving-progress.browser.cjs
         env:
